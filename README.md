@@ -69,6 +69,8 @@ Cú pháp cơ bản:
 - `--api-key`: API key cho Header Authorization (Mặc định: `YOUR_API_KEY`).
 - `--out-curl`: Đường dẫn xuất file Script Curl (Mặc định: `translate_curl.sh`).
 - `--out-yaml`: Đường dẫn xuất file cấu hình YAML (Mặc định: `translate.yaml`).
+- `-r, --run`: Thực thi gọi API trực tiếp dựa trên cấu hình từ file YAML. Nếu chỉ truyền `-r` / `--run` thì mặc định sẽ tìm file `translate.yaml`. Bạn cũng có thể truyền đường dẫn đến một file YAML tùy ý (ví dụ: `-r custom_translate.yaml`).
+- `-o, --output`: Đường dẫn lưu file kết quả dịch thuật sau khi gọi API thành công (chỉ hoạt động khi sử dụng tùy chọn `-r` / `--run`).
 
 ---
 
@@ -90,6 +92,18 @@ Sử dụng ID hoặc mã ngôn ngữ:
 ### Ví dụ 3: Đọc dữ liệu từ đường ống (Pipeline Stdin)
 ```bash
 cat file.txt | ./translategemma -s en -t vi -
+```
+
+### Ví dụ 4: Gọi API trực tiếp bằng file cấu hình YAML (Mới)
+```bash
+# Sử dụng file cấu hình mặc định (translate.yaml)
+./translategemma -r
+
+# Sử dụng file cấu hình mặc định và lưu kết quả dịch thuật vào file output.txt
+./translategemma -r -o output.txt
+
+# Sử dụng file cấu hình tùy chỉnh và lưu kết quả dịch thuật vào file output.txt
+./translategemma -r /đường_dẫn/đến/file_cấu_hình.yaml -o output.txt
 ```
 
 ---

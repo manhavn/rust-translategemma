@@ -56,6 +56,14 @@ struct Cli {
     /// Output path for the YAML configuration file
     #[arg(long, default_value = "translate.yaml")]
     out_yaml: String,
+
+    /// Call the API using the configuration from a YAML file (defaults to translate.yaml if no path is specified)
+    #[arg(short, long, value_name = "YAML_FILE", num_args = 0..=1, default_missing_value = "translate.yaml")]
+    run: Option<String>,
+
+    /// Output path for the translation result text (used with --run)
+    #[arg(short, long, value_name = "OUTPUT_FILE")]
+    output: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -64,24 +72,34 @@ enum Commands {
     List,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct ChatMessage {
     role: String,
     content: String,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct ChatRequestBody {
     model: String,
     messages: Vec<ChatMessage>,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct YamlConfig {
     url: String,
     method: String,
     headers: BTreeMap<String, String>,
     body: ChatRequestBody,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ChatChoice {
+    message: ChatMessage,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ChatResponse {
+    choices: Vec<ChatChoice>,
 }
 
 fn main() -> Result<()> {
@@ -90,6 +108,11 @@ fn main() -> Result<()> {
 
     if args.list || matches!(args.command, Some(Commands::List)) {
         list_languages(&langs);
+        return Ok(());
+    }
+
+    if let Some(config_path) = &args.run {
+        run_api_from_yaml(config_path, args.output.as_deref())?;
         return Ok(());
     }
 
@@ -351,3 +374,71 @@ fn make_executable(path: &str) -> Result<()> {
 fn make_executable(_path: &str) -> Result<()> {
     Ok(())
 }
+
+fn run_api_from_yaml(config_path: &str, output_path: Option<&str>) -> Result<()> {
+    println!("Loading configuration from {}...", config_path);
+    let yaml_str = fs::read_to_string(config_path)
+        .with_context(|| format!("Failed to read YAML config file from {}", config_path))?;
+    
+    let config: YamlConfig = serde_yaml::from_str(&yaml_str)
+        .with_context(|| format!("Failed to parse YAML config from {}", config_path))?;
+
+    println!("Calling API ({} {})...", config.method, config.url);
+    
+    // Create the request
+    let mut req = ureq::request(&config.method, &config.url);
+    
+    // Add headers
+    for (key, val) in &config.headers {
+        req = req.set(key, val);
+    }
+    
+    // Send the body
+    let response = req.send_json(&config.body)
+        .context("Failed to send HTTP request")?;
+        
+    let resp_status = response.status();
+    let resp_text = response.into_string()
+        .context("Failed to read HTTP response body as string")?;
+        
+    if resp_status < 200 || resp_status >= 300 {
+        anyhow::bail!("API returned error status code: {}\nResponse: {}", resp_status, resp_text);
+    }
+    
+    // Try to parse the response as standard ChatResponse
+    let extracted_content = if let Ok(chat_resp) = serde_json::from_str::<ChatResponse>(&resp_text) {
+        chat_resp.choices.first().map(|choice| choice.message.content.clone())
+    } else {
+        None
+    };
+
+    if let Some(content) = &extracted_content {
+        println!("\n=== Translation Result ===");
+        println!("{}", content.trim());
+        
+        if let Some(out_path) = output_path {
+            fs::write(out_path, content)
+                .with_context(|| format!("Failed to write translation result to {}", out_path))?;
+            println!("\nSaved translation result to: {}", out_path);
+        }
+    } else {
+        // If it's not a standard OpenAI/Gemma response format but still valid JSON, pretty print it, else print raw
+        let formatted_text = if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&resp_text) {
+            serde_json::to_string_pretty(&json_val).unwrap_or(resp_text.clone())
+        } else {
+            resp_text.clone()
+        };
+        
+        println!("\n=== API Response ===");
+        println!("{}", formatted_text);
+        
+        if let Some(out_path) = output_path {
+            fs::write(out_path, &formatted_text)
+                .with_context(|| format!("Failed to write API response to {}", out_path))?;
+            println!("\nSaved API response to: {}", out_path);
+        }
+    }
+    
+    Ok(())
+}
+
